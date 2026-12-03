@@ -7,7 +7,7 @@ from app.llm import load_env
 
 load_env()
 
-DATABASE_URL = os.getenv("DATABASE_URL", "postgresql+psycopg://zhibek:zhibek@localhost:5433/zhibek")
+DATABASE_URL = os.getenv("DATABASE_URL", "postgresql+psycopg://zhibek:zhibek@localhost:5433/zhibek").strip()
 # Хостинги выдают postgres:// или postgresql:// без драйвера; postgres:// SQLAlchemy не знает, а 2.0 ищет psycopg2.
 DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1).replace("postgresql://", "postgresql+psycopg://", 1)
 
