@@ -26,6 +26,39 @@
       <h1 id="catalog-title">Каталог</h1>
       <div id="filters" class="chips"></div>
 
+      <form id="admin-form" class="panel form" hidden>
+        <h2 id="admin-title">Новый товар</h2>
+        <div class="form-row">
+          <label>Название
+            <input name="name" required maxlength="100">
+          </label>
+          <label>Категория
+            <select name="category"></select>
+          </label>
+        </div>
+        <div class="form-row">
+          <label>Цвет
+            <input name="color" required maxlength="30">
+          </label>
+          <label>Фото (путь, необязательно)
+            <input name="image_url" placeholder="/catalog/1-1.jpg">
+          </label>
+        </div>
+        <div class="form-row">
+          <label>Цена, ₸
+            <input name="price" type="number" min="1" required>
+          </label>
+          <label>Остаток на складе
+            <input name="stock" type="number" min="0" required>
+          </label>
+        </div>
+        <div class="actions">
+          <button class="btn" type="submit">Сохранить</button>
+          <button id="admin-cancel" class="link" type="button" hidden>Отмена</button>
+        </div>
+        <p id="admin-message" class="message"></p>
+      </form>
+
       <div id="matches" class="panel" hidden>
         <div class="section-head">
           <h2 id="matches-title"></h2>

@@ -24,12 +24,25 @@ async function api(method, path, body) {
     options.headers["Content-Type"] = "application/json";
     options.body = JSON.stringify(body);
   }
-  const response = await fetch(path, options);
-  if (response.status === 401) clearSession();
+  let response;
+  try {
+    response = await fetch(path, options);
+  } catch {
+    throw new Error("Нет связи с сервером, попробуйте ещё раз");
+  }
+  if (response.status === 401 && token) {
+    // токен просрочен или пользователя больше нет: выходим и просим войти заново
+    clearSession();
+    sessionStorage.setItem("expired", "1");
+    const error = new Error("Сессия истекла, войдите заново в профиле");
+    error.status = 401;
+    throw error;
+  }
   if (response.status === 204) return null;
-  const data = await response.json();
+  // прокси хостинга при падении сервера отдаёт HTML, а не JSON
+  const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const error = new Error(data.detail || "Ошибка запроса");
+    const error = new Error(data.detail || `Ошибка сервера (${response.status})`);
     error.status = response.status;
     throw error;
   }
@@ -98,6 +111,11 @@ function itemCard(item) {
         <span class="price">${money(item.price)}</span>
         <button class="btn small" type="button" data-add="${item.id}" ${item.stock > 0 ? "" : "disabled"}>В примерочную</button>
       </div>
+      ${isAdmin() && document.getElementById("admin-form") ? `
+      <div class="card-row">
+        <button class="link" type="button" data-edit="${item.id}">Изменить</button>
+        <button class="link danger" type="button" data-delete-item="${item.id}">Удалить</button>
+      </div>` : ""}
     </article>`;
 }
 
@@ -131,7 +149,12 @@ async function addToRoom(itemId) {
 document.addEventListener("click", (event) => {
   const addButton = event.target.closest("[data-add]");
   const card = event.target.closest(".card[data-id]");
-  if (addButton) {
+  const { edit, deleteItem } = event.target.dataset;
+  if (edit) {
+    editItem(Number(edit));
+  } else if (deleteItem) {
+    deleteCatalogItem(Number(deleteItem));
+  } else if (addButton) {
     addToRoom(Number(addButton.dataset.add));
   } else if (card && document.getElementById("matches")) {
     showMatches(card.dataset.id, card.dataset.name);
@@ -176,6 +199,20 @@ async function initCatalog() {
     })
     .join("");
 
+  document.getElementById("matches-close").addEventListener("click", () => {
+    document.getElementById("matches").hidden = true;
+  });
+
+  if (isAdmin()) initAdminForm();
+  await loadCatalog();
+}
+
+const catalogItems = {};
+
+async function loadCatalog() {
+  const params = new URLSearchParams(location.search);
+  const category = params.get("category") || "";
+  const lookId = params.get("look");
   try {
     let items;
     if (lookId) {
@@ -185,21 +222,87 @@ async function initCatalog() {
     } else {
       items = await api("GET", category ? `/items?category=${encodeURIComponent(category)}` : "/items");
     }
+    items.forEach((item) => (catalogItems[item.id] = item));
     document.getElementById("items").innerHTML =
       items.map(itemCard).join("") || '<p class="muted">Ничего не найдено.</p>';
   } catch (error) {
     document.getElementById("catalog-error").textContent = error.message;
   }
+}
 
-  document.getElementById("matches-close").addEventListener("click", () => {
-    document.getElementById("matches").hidden = true;
+// Админ: создание и изменение товара одной формой. editingId = null — создаём новый.
+let editingId = null;
+
+function resetAdminForm() {
+  const form = document.getElementById("admin-form");
+  form.reset();
+  editingId = null;
+  document.getElementById("admin-title").textContent = "Новый товар";
+  document.getElementById("admin-cancel").hidden = true;
+}
+
+function initAdminForm() {
+  const form = document.getElementById("admin-form");
+  const message = document.getElementById("admin-message");
+  form.elements.category.innerHTML = Object.entries(CATEGORY_NAMES)
+    .map(([value, title]) => `<option value="${value}">${title}</option>`)
+    .join("");
+  form.hidden = false;
+
+  document.getElementById("admin-cancel").addEventListener("click", resetAdminForm);
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const data = {
+      name: form.elements.name.value.trim(),
+      category: form.elements.category.value,
+      color: form.elements.color.value.trim(),
+      price: Number(form.elements.price.value),
+      stock: Number(form.elements.stock.value),
+      image_url: form.elements.image_url.value.trim() || null,
+    };
+    try {
+      const item = editingId
+        ? await api("PATCH", `/items/${editingId}`, data)
+        : await api("POST", "/items", data);
+      resetAdminForm();
+      setMessage(message, `Товар «${item.name}» сохранён (№${item.id})`);
+      await loadCatalog();
+    } catch (error) {
+      setMessage(message, error.message, true);
+    }
   });
+}
+
+function editItem(itemId) {
+  const item = catalogItems[itemId];
+  const form = document.getElementById("admin-form");
+  for (const field of ["name", "category", "color", "price", "stock", "image_url"]) {
+    form.elements[field].value = item[field] ?? "";
+  }
+  editingId = itemId;
+  document.getElementById("admin-title").textContent = `Изменить товар №${itemId}`;
+  document.getElementById("admin-cancel").hidden = false;
+  setMessage(document.getElementById("admin-message"), "");
+  form.scrollIntoView({ behavior: "smooth" });
+}
+
+async function deleteCatalogItem(itemId) {
+  if (!confirm(`Удалить товар «${catalogItems[itemId].name}»?`)) return;
+  try {
+    await api("DELETE", `/items/${itemId}`);
+    showToast("Товар удалён");
+    await loadCatalog();
+  } catch (error) {
+    showToast(error.message, true);
+  }
 }
 
 async function showMatches(itemId, itemName) {
   const block = document.getElementById("matches");
   try {
     const matches = await api("GET", `/items/${itemId}/matches?limit=4`);
+    matches.forEach((item) => (catalogItems[item.id] = item));
     document.getElementById("matches-title").textContent = `Дополните образ: ${itemName}`;
     document.getElementById("matches-list").innerHTML =
       matches.map(itemCard).join("") || '<p class="muted">Подходящих вещей в наличии нет.</p>';
@@ -243,6 +346,10 @@ async function initProfile() {
   } else {
     document.getElementById("login-block").hidden = false;
     document.getElementById("account-fields").hidden = false;
+    if (sessionStorage.getItem("expired")) {
+      setMessage(document.getElementById("login-message"), "Сессия истекла, войдите заново", true);
+      sessionStorage.removeItem("expired");
+    }
     form.elements.email.required = true;
     form.elements.password.required = true;
   }
